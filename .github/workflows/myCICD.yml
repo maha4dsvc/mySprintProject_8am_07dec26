@@ -50,3 +50,4 @@ jobs:
           java-version: '17'
       - name: Install with Maven
         run: mvn install
+        
