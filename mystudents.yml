@@ -1,0 +1,31 @@
+---
+- mystudents: 
+  - name: anil 
+    phone: 1234567890
+    email: anil@gmail.com
+    address: 
+         doorno: 123
+         street: abc street
+         city: hyderabad
+         pincode: 500001
+
+
+  - name: sunil
+    phone: 9876543210
+    email: sunil@gmail.com
+    address: 
+       doorno: 456
+       street: def street
+       city: bangalore
+       pincode: 500002
+
+  - name: venil
+    phone: 4567891230
+    email: venil@gmail.com
+    address: 
+      doorno: 789
+      street: ghi street
+      city: chennai
+      pincode: 500003
+
+
