@@ -165,14 +165,22 @@ jobs:
         run: $DOCKER logout || true
       - name: Update image tag in Helm values (dev)
         run: |
-          sed -i "s|^\(\s*repository:\).*|\1 $IMAGE|; s|^\(\s*tag:\).*|\1 \"$TAG\"|" helm/myjavaapp/values-dev.yaml
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add helm/myjavaapp/values-dev.yaml
-          # [skip ci] stops this commit from starting the pipeline again
-          git commit -m "Deploy $IMAGE:$TAG to dev [skip ci]" || echo "Tag already up to date"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          # Start from the newest main every time (other commits may have landed while
+          # this run was building), so the tag edit never conflicts. Retry if main moves.
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            sed -i "s|^\(\s*repository:\).*|\1 $IMAGE|; s|^\(\s*tag:\).*|\1 \"$TAG\"|" helm/myjavaapp/values-dev.yaml
+            git add helm/myjavaapp/values-dev.yaml
+            if git diff --cached --quiet; then echo "Tag already $TAG"; exit 0; fi
+            # [skip ci] stops this commit from starting the pipeline again
+            git commit -m "Deploy $IMAGE:$TAG to dev [skip ci]"
+            git push origin HEAD:main && exit 0
+            echo "main moved, retrying ($attempt)"; sleep 5
+          done
+          exit 1
 
   # Argo CD watches main. booking-dev has auto-sync, so the commit above is what
   # deploys; this job just makes Argo CD notice it now and waits until pods are healthy.
