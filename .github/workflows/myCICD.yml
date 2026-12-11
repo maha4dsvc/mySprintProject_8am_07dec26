@@ -113,7 +113,7 @@ jobs:
     permissions:
       contents: write          # needed to push the tag change back to main
     env:
-      IMAGE: ${{ vars.DOCKERHUB_REPO || 'maha4iac/myonlinebooking' }}
+      IMAGE: ${{ vars.DOCKERHUB_REPO || 'maha4iac/mahalognapp11dec26' }}
       TAG: ${{ github.run_number }}
       # Docker Hub username is not secret; a DOCKERHUB_USERNAME secret/variable overrides it
       DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME || 'maha4iac' }}
@@ -158,8 +158,7 @@ jobs:
           $TRIVY image --format table $IMAGE:$TAG | tee trivy_image_report.txt
       - name: Push Docker image
         run: |
-          $DOCKER push $IMAGE:$TAG
-          $DOCKER push $IMAGE:latest
+              $DOCKER push $IMAGE:latest
       - name: Log out of Docker Hub
         if: always()
         run: $DOCKER logout || true
