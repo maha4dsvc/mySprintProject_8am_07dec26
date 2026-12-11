@@ -1,0 +1,9 @@
+com\example\loginapp\config\SecurityConfig.class
+com\example\loginapp\config\AppUsersProperties$UserEntry.class
+com\example\loginapp\controller\RegistrationController.class
+com\example\loginapp\config\LoginFailureHandler.class
+com\example\loginapp\dto\LoginForm.class
+com\example\loginapp\LoginAppApplication.class
+com\example\loginapp\controller\AuthController.class
+com\example\loginapp\dto\RegistrationForm.class
+com\example\loginapp\config\AppUsersProperties.class
