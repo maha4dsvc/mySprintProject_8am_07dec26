@@ -162,7 +162,10 @@ jobs:
       - name: Log out of Docker Hub
         if: always()
         run: $DOCKER logout || true
-      - name: Update image tag in Helm values (dev)
+      # Option B: dev always runs :latest. This step only commits if the image NAME in
+      # values-dev.yaml differs (e.g. DOCKERHUB_REPO changed); new builds are rolled out
+      # by the Argo CD restart in the next job, not by a Git change.
+      - name: Make sure Helm values (dev) point at $IMAGE:latest
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -171,18 +174,19 @@ jobs:
           for attempt in 1 2 3; do
             git fetch origin main
             git reset --hard origin/main
-            sed -i "s|^\(\s*repository:\).*|\1 $IMAGE|; s|^\(\s*tag:\).*|\1 \"$TAG\"|" helm/myjavaapp/values-dev.yaml
+            sed -i "s|^\(\s*repository:\).*|\1 $IMAGE|; s|^\(\s*tag:\).*|\1 \"latest\"|" helm/myjavaapp/values-dev.yaml
             git add helm/myjavaapp/values-dev.yaml
-            if git diff --cached --quiet; then echo "Tag already $TAG"; exit 0; fi
+            if git diff --cached --quiet; then echo "values-dev.yaml already uses $IMAGE:latest"; exit 0; fi
             # [skip ci] stops this commit from starting the pipeline again
-            git commit -m "Deploy $IMAGE:$TAG to dev [skip ci]"
+            git commit -m "Point dev at $IMAGE:latest [skip ci]"
             git push origin HEAD:main && exit 0
             echo "main moved, retrying ($attempt)"; sleep 5
           done
           exit 1
 
-  # Argo CD watches main. booking-dev has auto-sync, so the commit above is what
-  # deploys; this job just makes Argo CD notice it now and waits until pods are healthy.
+  # Argo CD keeps booking-dev in sync with Git. Because the tag is always "latest",
+  # Git does not change on a new build, so this job restarts the Deployment through
+  # Argo CD; with pullPolicy: Always the new pods pull the newest :latest image.
   k8s_deploy_with_argo_cd:
     runs-on: self-hosted
     needs: docker_build_push
@@ -195,7 +199,7 @@ jobs:
             rm argocd
           fi
           argocd version --client
-      - name: Sync and wait for booking-dev
+      - name: Sync, restart and wait for booking-dev
         env:
           ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
           ARGOCD_USERNAME: ${{ secrets.ARGOCD_USERNAME }}
@@ -205,5 +209,9 @@ jobs:
           argocd app get booking-dev --hard-refresh > /dev/null
           argocd app sync booking-dev --prune || echo "Auto-sync already running"
           argocd app wait booking-dev --sync --health --timeout 300
+          # Rolling restart = new pods = fresh pull of :latest (old pods stay until new ones are ready)
+          argocd app actions run booking-dev restart --kind Deployment --all
+          sleep 10
+          argocd app wait booking-dev --health --timeout 300
           argocd app get booking-dev
 

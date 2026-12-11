@@ -3,11 +3,11 @@
 
 replicaCount: 3
 
-# "latest" by default. The CI pipeline (job docker_build_push) rewrites this tag to the
-# run number on every push to main, so Argo CD (booking-dev, auto-sync) sees a Git
-# change and rolls the new image out.
+# Always "latest" (option B). Each pipeline run pushes a new :latest image and the
+# k8s_deploy_with_argo_cd job restarts the pods through Argo CD, so they pull it
+# (pullPolicy: Always).
 image:
-  repository: maha4iac/myonlinebooking
+  repository: maha4iac/mahalognapp11dec26
   tag: "latest"
   pullPolicy: Always    # "latest" changes over time, so always pull the newest
 

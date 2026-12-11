@@ -4,7 +4,7 @@
 replicaCount: 2
 
 image:
-  repository: maha4iac/myonlinebooking
+  repository: maha4iac/mahalognapp11dec26
   tag: "latest"
   pullPolicy: Always    # "latest" changes over time, so always pull the newest
 
