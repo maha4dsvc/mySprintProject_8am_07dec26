@@ -209,6 +209,9 @@ jobs:
           ARGOCD_USERNAME: ${{ secrets.ARGOCD_USERNAME }}
           ARGOCD_PASSWORD: ${{ secrets.ARGOCD_PASSWORD }}
         run: |
+          # argocd needs host[:port] only - strip https:// , http:// , trailing "/" and spaces
+          ARGOCD_SERVER=$(echo "$ARGOCD_SERVER" | tr -d '[:space:]' | sed -E 's#^[a-zA-Z]+://##; s#/+$##')
+          echo "Argo CD server: $ARGOCD_SERVER"
           argocd login "$ARGOCD_SERVER" --username "$ARGOCD_USERNAME" --password "$ARGOCD_PASSWORD" --insecure --grpc-web
           argocd app get booking-dev --hard-refresh > /dev/null
           argocd app sync booking-dev --prune || echo "Auto-sync already running"
