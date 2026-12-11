@@ -1,4 +1,4 @@
-# Dev: 1 pod, public Docker Hub image, NodePort
+# Dev: 3 pods, public Docker Hub image, AWS LoadBalancer (public URL)
 # helm install booking-dev ./myjavaapp -f ./myjavaapp/values-dev.yaml -n dev --create-namespace
 
 replicaCount: 3
@@ -11,6 +11,10 @@ image:
   tag: "latest"
   pullPolicy: Always    # "latest" changes over time, so always pull the newest
 
+# EKS nodes are in private subnets, so NodePort is not reachable from the internet.
+# LoadBalancer makes AWS create a public URL:  http://<EXTERNAL-IP>/
+#   kubectl get svc booking-dev-myjavaapp -n dev
 service:
-  type: NodePort
-  nodePort: 30002
+  type: LoadBalancer
+  port: 80            # URL without :8080; traffic still goes to the pod's port 8080
+  nodePort: null      # null removes the default 30002
