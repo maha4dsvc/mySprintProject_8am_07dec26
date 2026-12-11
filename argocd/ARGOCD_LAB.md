@@ -195,6 +195,8 @@ Open the app (EKS with private nodes):
 
 ```bash
 kubectl port-forward svc/booking-dev-myjavaapp 18080:8080 -n dev
+or 
+kubectl get svc booking-dev-myjavaapp -n dev
 ```
 
 
