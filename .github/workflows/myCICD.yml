@@ -115,6 +115,8 @@ jobs:
     env:
       IMAGE: ${{ vars.DOCKERHUB_REPO || 'maha4iac/myonlinebooking' }}
       TAG: ${{ github.run_number }}
+      # Docker Hub username is not secret; a DOCKERHUB_USERNAME secret/variable overrides it
+      DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME || 'maha4iac' }}
     steps:
       - uses: actions/checkout@v4
       - name: Download war artifact
@@ -122,18 +124,20 @@ jobs:
         with:
           name: my-artifact
           path: target
-      - name: Check Docker Hub credentials are set
+      - name: Check Docker Hub token is set
         env:
-          DH_USER: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}
           DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          [ -n "$DH_USER" ]  && echo "DOCKERHUB_USERNAME: found" || echo "::error::DOCKERHUB_USERNAME is empty - add it under Settings > Secrets and variables > Actions > Repository secrets"
-          [ -n "$DH_TOKEN" ] && echo "DOCKERHUB_TOKEN: found"    || echo "::error::DOCKERHUB_TOKEN is empty - add it under Settings > Secrets and variables > Actions > Repository secrets"
-          [ -n "$DH_USER" ] && [ -n "$DH_TOKEN" ]
+          echo "Docker Hub user: $DOCKERHUB_USER"
+          if [ -z "$DH_TOKEN" ]; then
+            echo "::error::Secret DOCKERHUB_TOKEN is empty - add it under Settings > Secrets and variables > Actions > Repository secrets"
+            exit 1
+          fi
+          echo "DOCKERHUB_TOKEN: found"
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}
+          username: ${{ env.DOCKERHUB_USER }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Build Docker image
         run: docker build -t $IMAGE:$TAG -t $IMAGE:latest .
