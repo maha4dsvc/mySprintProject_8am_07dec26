@@ -197,9 +197,10 @@ jobs:
       - name: Install Argo CD CLI
         run: |
           if ! command -v argocd >/dev/null; then
-            curl -sSL -o argocd https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
-            sudo install -m 555 argocd /usr/local/bin/argocd
-            rm argocd
+            # Download to RUNNER_TEMP: the workspace already has an "argocd/" folder from the repo
+            curl -fsSL -o "$RUNNER_TEMP/argocd-cli" https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
+            sudo install -m 555 "$RUNNER_TEMP/argocd-cli" /usr/local/bin/argocd
+            rm -f "$RUNNER_TEMP/argocd-cli"
           fi
           argocd version --client
       - name: Sync, restart and wait for booking-dev
