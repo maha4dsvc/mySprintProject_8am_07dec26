@@ -5,8 +5,8 @@ replicaCount: 2
 
 image:
   repository: maha4iac/myonlinebooking
-  tag: "2"
-  pullPolicy: IfNotPresent
+  tag: "latest"
+  pullPolicy: Always    # "latest" changes over time, so always pull the newest
 
 # Only needed for a private registry such as ECR, e.g.  - name: ecr-secret
 imagePullSecrets: []
