@@ -49,6 +49,13 @@ Wait until all pods are `Running` (1–3 minutes), then press Ctrl+C:
 
 ```bash
 kubectl port-forward svc/argocd-server -n argocd 8080:443
+
+or
+
+on bash
+kubectl patch svc argocd-server -n argocd -p '{"spec":{"type":"LoadBalancer"}}'
+
+kubectl get svc argocd-server -n argocd
 ```
 
 **Terminal 2** – get the admin password:
@@ -72,6 +79,76 @@ Open **https://localhost:8080**, accept the certificate warning (Advanced → Pr
 ```bash
 argocd login localhost:8080 --username admin --insecure
 argocd account update-password
+```
+
+---
+
+## Step 2b – Expose Argo CD with an AWS LoadBalancer (needed for the CI/CD pipeline)
+
+`port-forward` only works on **your laptop**. The GitHub Actions runner (job `k8s_deploy_with_argo_cd`)
+must reach Argo CD over the network, so give `argocd-server` a public address.
+The runner does **not** need kubectl – it only uses the `argocd` CLI.
+
+| Service type | Who can reach Argo CD |
+|---|---|
+| `ClusterIP` (default) | only pods inside the cluster (and you, through `port-forward`) |
+| `LoadBalancer` | anyone, through an AWS load balancer URL |
+
+**1 – Change the Service to LoadBalancer:**
+
+```bash
+kubectl patch svc argocd-server -n argocd -p '{"spec":{"type":"LoadBalancer"}}'
+```
+
+> PowerShell needs the quotes escaped:
+> `kubectl patch svc argocd-server -n argocd -p '{\"spec\":{\"type\":\"LoadBalancer\"}}'`
+
+**2 – Wait 1–2 minutes for the AWS address (EXTERNAL-IP):**
+
+```bash
+kubectl get svc argocd-server -n argocd -w
+```
+
+```
+NAME            TYPE           EXTERNAL-IP                                               PORT(S)
+argocd-server   LoadBalancer   abf6....ap-southeast-2.elb.amazonaws.com                  80:32661/TCP,443:30637/TCP
+```
+
+Only the address, for scripts:
+
+```bash
+kubectl get svc argocd-server -n argocd -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+```
+
+**3 – Check it answers** (DNS can take a few minutes; `200` = ready):
+
+```bash
+curl -sk -o /dev/null -w "%{http_code}\n" https://<EXTERNAL-IP>/healthz
+```
+
+Open **https://&lt;EXTERNAL-IP&gt;** in the browser (Advanced → Proceed), or log in with the CLI:
+
+```bash
+argocd login <EXTERNAL-IP> --username admin --insecure --grpc-web
+```
+
+**4 – Add the GitHub repository secrets** (Settings → Secrets and variables → Actions):
+
+| Secret | Value |
+|---|---|
+| `ARGOCD_SERVER` | the EXTERNAL-IP hostname, **without** `https://` |
+| `ARGOCD_USERNAME` | `admin` |
+| `ARGOCD_PASSWORD` | the admin password from Step 2 |
+
+> ⚠️ **Cost:** an AWS load balancer is about US$18–20 a month while it exists.
+> ⚠️ **Security:** the Argo CD login page is now public – change the admin password
+> (`argocd account update-password`, then update `ARGOCD_PASSWORD`). To allow only certain IPs:
+> `kubectl patch svc argocd-server -n argocd -p '{"spec":{"loadBalancerSourceRanges":["<runner-ip>/32","<your-ip>/32"]}}'`
+
+**Undo (back to port-forward only, deletes the AWS load balancer):**
+
+```bash
+kubectl patch svc argocd-server -n argocd -p '{"spec":{"type":"ClusterIP"}}'
 ```
 
 ---
@@ -224,6 +301,8 @@ kubectl delete namespace argocd
 |---|---|---|
 | `Unknown` sync status, *"repository not found"* | Repo is private or URL wrong | Make the repo public, or `argocd repo add <url> --username … --password <token>` |
 | `ComparisonError … values-dev.yaml not found` | `valueFiles` path wrong | It is relative to `path:` (the chart folder) |
+| Pipeline `argocd login` fails / times out | `argocd-server` is `ClusterIP`, runner cannot reach it | Step 2b: switch to `LoadBalancer`, set `ARGOCD_SERVER` to the EXTERNAL-IP |
+| EXTERNAL-IP stays `<pending>` | AWS cannot create the load balancer (subnet tags / IAM) | `kubectl describe svc argocd-server -n argocd` and read the Events |
 | Synced but **Degraded**, pods `ImagePullBackOff` | Image tag missing, or `ecr-secret` missing/expired | Check `image.tag` in the values file; recreate the secret |
 | Change pushed but nothing happens | Polling waits up to 3 min | Click REFRESH, or `argocd app get <app> --refresh` |
 | `provided port is already allocated` | A Helm-made Service still uses NodePort 30002 | `helm uninstall booking-dev -n dev` (step 3) |
