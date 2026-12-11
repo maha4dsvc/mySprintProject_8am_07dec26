@@ -3,6 +3,13 @@
 
 replicaCount: 3
 
+# The CI pipeline (job docker_build_push) rewrites this tag on every push to main;
+# Argo CD (booking-dev, auto-sync) then rolls the new image out.
+image:
+  repository: maha4iac/myonlinebooking
+  tag: "2"
+  pullPolicy: IfNotPresent
+
 service:
   type: NodePort
   nodePort: 30002

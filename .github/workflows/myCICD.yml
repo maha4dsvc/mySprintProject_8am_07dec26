@@ -105,21 +105,70 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }} #OPTIONAL
 
-  k8s_deploy_with_argo_cd:
+  # Build the Docker image from the WAR, push it to Docker Hub, then write the
+  # new tag into helm/myjavaapp/values-dev.yaml (GitOps: Git is what Argo CD deploys).
+  docker_build_push:
     runs-on: self-hosted
     needs: package_sonar_scan
+    permissions:
+      contents: write          # needed to push the tag change back to main
+    env:
+      IMAGE: ${{ vars.DOCKERHUB_REPO || 'maha4iac/myonlinebooking' }}
+      TAG: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
-      - name: Set up K8s CLI
-        uses: azure/setup-kubectl@v3
+      - name: Download war artifact
+        uses: actions/download-artifact@v4
         with:
-          version: 'latest'
-      - name: Set up Argo CD CLI
-        uses: argoproj/argocd-action@v2.0.0
+          name: my-artifact
+          path: target
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
         with:
-          version: 'latest'
-      - name: Deploy to Kubernetes with Argo CD
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build Docker image
+        run: docker build -t $IMAGE:$TAG -t $IMAGE:latest .
+      - name: Trivy image scan
+        run: trivy image --format table -o trivy_image_report.txt $IMAGE:$TAG
+      - name: Push Docker image
         run: |
-          argocd login ${{ secrets.ARGOCD_SERVER }} --username ${{ secrets.ARGOCD_USERNAME }} --password ${{ secrets.ARGOCD_PASSWORD }} --insecure
-          argocd app sync booking-dev
+          docker push $IMAGE:$TAG
+          docker push $IMAGE:latest
+      - name: Update image tag in Helm values (dev)
+        run: |
+          sed -i "s|^\(\s*repository:\).*|\1 $IMAGE|; s|^\(\s*tag:\).*|\1 \"$TAG\"|" helm/myjavaapp/values-dev.yaml
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add helm/myjavaapp/values-dev.yaml
+          # [skip ci] stops this commit from starting the pipeline again
+          git commit -m "Deploy $IMAGE:$TAG to dev [skip ci]" || echo "Tag already up to date"
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+  # Argo CD watches main. booking-dev has auto-sync, so the commit above is what
+  # deploys; this job just makes Argo CD notice it now and waits until pods are healthy.
+  k8s_deploy_with_argo_cd:
+    runs-on: self-hosted
+    needs: docker_build_push
+    steps:
+      - name: Install Argo CD CLI
+        run: |
+          if ! command -v argocd >/dev/null; then
+            curl -sSL -o argocd https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
+            sudo install -m 555 argocd /usr/local/bin/argocd
+            rm argocd
+          fi
+          argocd version --client
+      - name: Sync and wait for booking-dev
+        env:
+          ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+          ARGOCD_USERNAME: ${{ secrets.ARGOCD_USERNAME }}
+          ARGOCD_PASSWORD: ${{ secrets.ARGOCD_PASSWORD }}
+        run: |
+          argocd login "$ARGOCD_SERVER" --username "$ARGOCD_USERNAME" --password "$ARGOCD_PASSWORD" --insecure --grpc-web
+          argocd app get booking-dev --hard-refresh > /dev/null
+          argocd app sync booking-dev --prune || echo "Auto-sync already running"
+          argocd app wait booking-dev --sync --health --timeout 300
+          argocd app get booking-dev
 
