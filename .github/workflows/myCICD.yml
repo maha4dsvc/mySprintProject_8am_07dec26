@@ -193,6 +193,10 @@ jobs:
   k8s_deploy_with_argo_cd:
     runs-on: self-hosted
     needs: docker_build_push
+    # Shows the app URL as a clickable link on the run page (next to this job)
+    environment:
+      name: dev
+      url: ${{ steps.app_url.outputs.url }}
     steps:
       - name: Install Argo CD CLI
         run: |
@@ -212,6 +216,7 @@ jobs:
           # argocd needs host[:port] only - strip https:// , http:// , trailing "/" and spaces
           ARGOCD_SERVER=$(echo "$ARGOCD_SERVER" | tr -d '[:space:]' | sed -E 's#^[a-zA-Z]+://##; s#/+$##')
           echo "Argo CD server: $ARGOCD_SERVER"
+          echo "ARGOCD_HOST=$ARGOCD_SERVER" >> "$GITHUB_ENV"
           argocd login "$ARGOCD_SERVER" --username "$ARGOCD_USERNAME" --password "$ARGOCD_PASSWORD" --insecure --grpc-web
           argocd app get booking-dev --hard-refresh > /dev/null
           argocd app sync booking-dev --prune || echo "Auto-sync already running"
@@ -221,4 +226,33 @@ jobs:
           sleep 10
           argocd app wait booking-dev --health --timeout 300
           argocd app get booking-dev
+
+      # Read the app's LoadBalancer address from Argo CD (the runner has no kubectl)
+      # and show it in the log, in the run Summary and as the "dev" environment link.
+      - name: Show application URL
+        id: app_url
+        run: |
+          # Session token saved by "argocd login" in the previous step
+          TOKEN=$(grep -m1 'auth-token:' ~/.config/argocd/config | awk '{print $2}')
+          RES=$(curl -sk -H "Authorization: Bearer $TOKEN" \
+            "https://$ARGOCD_HOST/api/v1/applications/booking-dev/resource?namespace=dev&resourceName=booking-dev-myjavaapp&version=v1&kind=Service&group=")
+          # The live Service is returned as an escaped JSON string: pick out the LB hostname or IP
+          HOST=$(echo "$RES" | grep -oE '\\"(hostname|ip)\\":\\"[^\\]+' | head -1 | sed -E 's/.*:\\"//')
+          if [ -z "$HOST" ]; then
+            echo "::warning::LoadBalancer address not ready yet - run: kubectl get svc booking-dev-myjavaapp -n dev"
+            exit 0
+          fi
+          URL="http://$HOST"
+          echo "Application URL: $URL"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "## 🚀 booking-dev deployed"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| **Application** | $URL |"
+            echo "| Login page | $URL/login |"
+            echo "| Image | \`maha4iac/mahalognapp11dec26:latest\` |"
+            echo "| Argo CD | https://$ARGOCD_HOST/applications/argocd/booking-dev |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
