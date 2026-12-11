@@ -105,80 +105,83 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }} #OPTIONAL
 
-  # Build the Docker image from the WAR, push it to Docker Hub, then write the
-  # new tag into helm/myjavaapp/values-dev.yaml (GitOps: Git is what Argo CD deploys).
+  # ---------------------------------------------------------------------------
+  # Build the Docker image from the WAR, scan it, push it to Docker Hub as :latest.
+  # Dev always runs :latest; the next job restarts the pods through Argo CD.
+  # Needs repo secret DOCKERHUB_TOKEN (Docker Hub access token, Read & Write).
+  # ---------------------------------------------------------------------------
   docker_build_push:
     runs-on: self-hosted
     needs: package_sonar_scan
     permissions:
-      contents: write          # needed to push the tag change back to main
+      contents: write          # only used if values-dev.yaml needs fixing (last step)
     env:
       IMAGE: ${{ vars.DOCKERHUB_REPO || 'maha4iac/mahalognapp11dec26' }}
-      TAG: ${{ github.run_number }}
-      # Docker Hub username is not secret; a DOCKERHUB_USERNAME secret/variable overrides it
       DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME || 'maha4iac' }}
     steps:
       - uses: actions/checkout@v4
+
       - name: Download war artifact
         uses: actions/download-artifact@v4
         with:
           name: my-artifact
           path: target
+
       - name: Check Docker Hub token is set
         env:
           DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          echo "Docker Hub user: $DOCKERHUB_USER"
+          echo "Image: $IMAGE:latest   Docker Hub user: $DOCKERHUB_USER"
           if [ -z "$DH_TOKEN" ]; then
             echo "::error::Secret DOCKERHUB_TOKEN is empty - add it under Settings > Secrets and variables > Actions > Repository secrets"
             exit 1
           fi
-          echo "DOCKERHUB_TOKEN: found"
-      # If the runner user is not in the "docker" group, fall back to "sudo docker".
-      # Login, build and push must all use the same one, because the login is saved per user.
+
+      # Use plain docker if the runner user is in the "docker" group, else sudo docker.
+      # Login, build and push must use the same one (the login is saved per user).
       - name: Choose docker or sudo docker
         run: |
           if docker info >/dev/null 2>&1; then
             echo "DOCKER=docker" >> "$GITHUB_ENV"
-            echo "Runner user can use Docker directly"
+            echo "TRIVY=trivy"   >> "$GITHUB_ENV"
           else
+            echo "Runner user is not in the docker group - using sudo"
             echo "DOCKER=sudo docker" >> "$GITHUB_ENV"
-            echo "Runner user is not in the docker group - using sudo docker"
+            echo "TRIVY=sudo trivy"   >> "$GITHUB_ENV"
           fi
+
       - name: Log in to Docker Hub
         env:
           DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: echo "$DH_TOKEN" | $DOCKER login -u "$DOCKERHUB_USER" --password-stdin
+
       - name: Build Docker image
-        run: $DOCKER build -t $IMAGE:$TAG -t $IMAGE:latest .
+        run: $DOCKER build -t "$IMAGE:latest" .
+
       - name: Trivy image scan
         # tee (not -o) so the report file is owned by the runner user, not root
-        run: |
-          if [ "$DOCKER" = "docker" ]; then TRIVY=trivy; else TRIVY="sudo trivy"; fi
-          $TRIVY image --format table $IMAGE:$TAG | tee trivy_image_report.txt
+        run: $TRIVY image --format table "$IMAGE:latest" | tee trivy_image_report.txt
+
       - name: Push Docker image
-        run: |
-              $DOCKER push $IMAGE:latest
+        run: $DOCKER push "$IMAGE:latest"
+
       - name: Log out of Docker Hub
         if: always()
         run: $DOCKER logout || true
-      # Option B: dev always runs :latest. This step only commits if the image NAME in
-      # values-dev.yaml differs (e.g. DOCKERHUB_REPO changed); new builds are rolled out
-      # by the Argo CD restart in the next job, not by a Git change.
-      - name: Make sure Helm values (dev) point at $IMAGE:latest
+
+      # Safety net: values-dev.yaml must point at $IMAGE:latest. Normally it already
+      # does and nothing is committed. Starts from the newest main, retries if main moves.
+      - name: Make sure Helm values (dev) use the image
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # Start from the newest main every time (other commits may have landed while
-          # this run was building), so the tag edit never conflicts. Retry if main moves.
           for attempt in 1 2 3; do
             git fetch origin main
             git reset --hard origin/main
             sed -i "s|^\(\s*repository:\).*|\1 $IMAGE|; s|^\(\s*tag:\).*|\1 \"latest\"|" helm/myjavaapp/values-dev.yaml
             git add helm/myjavaapp/values-dev.yaml
             if git diff --cached --quiet; then echo "values-dev.yaml already uses $IMAGE:latest"; exit 0; fi
-            # [skip ci] stops this commit from starting the pipeline again
-            git commit -m "Point dev at $IMAGE:latest [skip ci]"
+            git commit -m "Point dev at $IMAGE:latest [skip ci]"   # [skip ci] = no new pipeline run
             git push origin HEAD:main && exit 0
             echo "main moved, retrying ($attempt)"; sleep 5
           done
